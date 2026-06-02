@@ -1,0 +1,9 @@
+# *
+User-agent: *
+Allow: /
+
+# Host
+Host: https://rwanda-exams-hub.com
+
+# Sitemaps
+Sitemap: https://rwanda-exams-hub.com/sitemap.xml

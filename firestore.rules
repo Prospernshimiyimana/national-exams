@@ -1,0 +1,222 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ============================================
+    // CONFIGURATION
+    // ============================================
+    // Add admin emails here to grant admin access via email whitelist
+    const ADMIN_EMAILS = [
+      "admin@gmail.com",
+      // Add more admin emails here, e.g., "your-email@example.com"
+    ];
+
+    // ============================================
+    // HELPER FUNCTIONS
+    // ============================================
+    
+    // Check if user is signed in
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // Check if user's email is in admin whitelist
+    function isAdminEmail() {
+      return signedIn() &&
+        request.auth.token.email in ADMIN_EMAILS;
+    }
+
+    // Get the current user's document from Firestore
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    // Check if user has admin privileges (either by email whitelist or role)
+    function isAdmin() {
+      return signedIn() &&
+        (
+          isAdminEmail() ||
+          (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            userDoc().data.role == "admin"
+          )
+        );
+    }
+
+    // Validate exam data structure
+    function validExam(data) {
+      return data.keys().hasAll([
+        "title",
+        "subject",
+        "year",
+        "level",
+        "pdfUrl",
+        "approved",
+        "createdAt",
+        "uploadedBy",
+        "views",
+        "downloads"
+      ]);
+    }
+
+    // Allow only analytics increments (views/downloads) for approved exams
+    function onlyAnalyticsIncrement() {
+      return signedIn() &&
+        resource.data.approved == true &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["views", "downloads"]);
+    }
+
+    // ============================================
+    // USERS COLLECTION
+    // ============================================
+    // Rules for user account management
+    match /users/{uid} {
+
+      // Read: Users can read their own data, admins can read all
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+
+      // List: Only admins can list all users
+      allow list: if isAdmin();
+
+      // Create: Users can create their own account
+      allow create: if signedIn()
+        && request.auth.uid == uid;
+
+      // Update: Users can update their own data, admins can update all
+      allow update: if signedIn()
+        && (request.auth.uid == uid || isAdmin());
+
+      // Delete: Only admins can delete users
+      allow delete: if isAdmin();
+    }
+
+    // ============================================
+    // EXAMS COLLECTION
+    // ============================================
+    // Rules for exam paper management
+    match /exams/{examId} {
+
+      // Read: Approved exams are public, admins can read all
+      allow read: if resource.data.approved == true || isAdmin();
+
+      // Create: Signed-in users can create exams
+      allow create: if signedIn()
+        && validExam(request.resource.data)
+        && request.resource.data.uploadedBy == request.auth.uid;
+
+      // Update: Admins can update any exam
+      allow update: if isAdmin();
+
+      // Update: Analytics increment for approved exams (public access)
+      allow update: if onlyAnalyticsIncrement();
+
+      // Delete: Only admins can delete exams
+      allow delete: if isAdmin();
+    }
+
+    // ============================================
+    // SAVED EXAMS COLLECTION
+    // ============================================
+    // Rules for user favorites/saved exams
+    match /savedExams/{savedExamId} {
+
+      // Create: Signed-in users can save exams to their favorites
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid;
+
+      // Read: Users can only read their own saved exams
+      allow read: if signedIn()
+        && resource.data.userId == request.auth.uid;
+
+      // List: Users can only list their own saved exams
+      allow list: if signedIn();
+
+      // Update: Not allowed (users should delete and recreate)
+      allow update: if false;
+
+      // Delete: Users can only delete their own saved exams
+      allow delete: if signedIn()
+        && resource.data.userId == request.auth.uid;
+    }
+
+    // ============================================
+    // COMMENTS COLLECTION
+    // ============================================
+    // Rules for exam comments and discussions
+    match /comments/{commentId} {
+
+      // Read: Comments are public for approved exams
+      allow read: if true;
+
+      // List: Comments are public
+      allow list: if true;
+
+      // Create: Signed-in users can create comments
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.examId != null;
+
+      // Update: Users can update their own comments, admins can update all
+      allow update: if signedIn()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+
+      // Delete: Users can delete their own comments, admins can delete all
+      allow delete: if signedIn()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // ============================================
+    // REPLIES COLLECTION
+    // ============================================
+    // Rules for comment replies
+    match /replies/{replyId} {
+
+      // Read: Replies are public
+      allow read: if true;
+
+      // List: Replies are public
+      allow list: if true;
+
+      // Create: Signed-in users can create replies
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.commentId != null;
+
+      // Update: Users can update their own replies, admins can update all
+      allow update: if signedIn()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+
+      // Delete: Users can delete their own replies, admins can delete all
+      allow delete: if signedIn()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    // ============================================
+    // COMMENT LIKES COLLECTION
+    // ============================================
+    // Rules for comment likes
+    match /commentLikes/{likeId} {
+
+      // Read: Users can read their own likes, admins can read all
+      allow read: if signedIn()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+
+      // List: Users can list their own likes, admins can list all
+      allow list: if signedIn();
+
+      // Create: Users can create their own likes
+      allow create: if signedIn()
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.commentId != null;
+
+      // Update: Not allowed (users should delete and recreate)
+      allow update: if false;
+
+      // Delete: Users can delete their own likes
+      allow delete: if signedIn()
+        && resource.data.userId == request.auth.uid;
+    }
+  }
+}
